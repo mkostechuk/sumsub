@@ -1,3 +1,17 @@
-from .summarizer import parse_networks, summarize_networks, networks_to_strings
+"""Summarize IPv4 network lists for routing."""
 
-__all__ = ["parse_networks", "summarize_networks", "networks_to_strings"]
+from .summarizer import (
+    ParseResult,
+    apply_minimum_mask,
+    networks_to_strings,
+    parse_networks,
+    summarize_networks,
+)
+
+__all__ = [
+    "ParseResult",
+    "apply_minimum_mask",
+    "networks_to_strings",
+    "parse_networks",
+    "summarize_networks",
+]

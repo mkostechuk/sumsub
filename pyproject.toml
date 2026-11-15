@@ -1,7 +1,7 @@
 [project]
 name = "subsum"
 version = "0.1.0"
-description = "CLI tool to summarize network lists for routing"
+description = "CLI tool to summarize IPv4 network lists for routing"
 readme = "README.md"
 authors = [
     { name = "miko", email = "mkostechuk@gmail.com" }
@@ -18,5 +18,17 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "pyright>=1.1.414",
     "pytest>=8.0.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.5",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff.lint]
+extend-select = ["B", "I", "UP", "SIM", "RUF"]
+
+[tool.pyright]
+typeCheckingMode = "strict"

@@ -1,124 +1,84 @@
+"""Parse, expand and summarize IPv4 network lists."""
+
 import ipaddress
 from typing import NamedTuple
 
 
 class ParseResult(NamedTuple):
+    """Outcome of parsing input lines.
+
+    ``skipped_lines`` holds ``(line_number, text)`` for lines that are not an
+    IPv4 address or network. ``normalized_lines`` holds
+    ``(line_number, text, network)`` for entries that had host bits set, such
+    as ``10.0.11.5/24``, together with the network they were read as.
+    """
+
     networks: list[ipaddress.IPv4Network]
     skipped_lines: list[tuple[int, str]]
+    normalized_lines: list[tuple[int, str, ipaddress.IPv4Network]]
 
 
 def parse_networks(lines: list[str]) -> ParseResult:
+    """Parse one IPv4 address or CIDR network per line.
+
+    Blank lines are ignored. Line numbers start at 1 and match the position
+    of each line in ``lines``.
+    """
     networks: list[ipaddress.IPv4Network] = []
     skipped_lines: list[tuple[int, str]] = []
+    normalized_lines: list[tuple[int, str, ipaddress.IPv4Network]] = []
 
-    for i, line in enumerate(lines, start=1):
-        stripped = line.strip()
-        if not stripped:
-            skipped_lines.append((i, "<empty line>"))
+    for line_number, line in enumerate(lines, start=1):
+        text = line.strip()
+        if not text:
             continue
 
         try:
-            if "/" in stripped:
-                networks.append(ipaddress.IPv4Network(stripped, strict=False))
-            else:
-                networks.append(ipaddress.IPv4Network(stripped, strict=False))
+            interface = ipaddress.IPv4Interface(text)
         except ValueError:
-            skipped_lines.append((i, stripped))
+            skipped_lines.append((line_number, text))
+            continue
 
-    return ParseResult(networks=networks, skipped_lines=skipped_lines)
+        network = interface.network
+        if interface.ip != network.network_address:
+            normalized_lines.append((line_number, text, network))
+        networks.append(network)
 
-
-def remove_subnets(
-    networks: list[ipaddress.IPv4Network],
-) -> list[ipaddress.IPv4Network]:
-    if not networks:
-        return []
-
-    networks_set = set(networks)
-    result: list[ipaddress.IPv4Network] = []
-
-    for net in networks:
-        is_subnet = False
-        for other in networks_set:
-            if net != other and net.subnet_of(other):
-                is_subnet = True
-                break
-
-        if not is_subnet:
-            result.append(net)
-
-    return result
-
-
-def can_merge(
-    net1: ipaddress.IPv4Network,
-    net2: ipaddress.IPv4Network,
-    all_networks: set[ipaddress.IPv4Network],
-) -> ipaddress.IPv4Network | None:
-    if net1.prefixlen != net2.prefixlen:
-        return None
-
-    try:
-        supernet = net1.supernet()
-    except ValueError:
-        return None
-
-    if supernet != net2.supernet():
-        return None
-
-    if net1 > net2:
-        net1, net2 = net2, net1
-
-    if net1.network_address + net1.num_addresses != net2.network_address:
-        return None
-
-    for subnet in supernet.subnets(new_prefix=net1.prefixlen):
-        if subnet not in all_networks:
-            return None
-
-    return supernet
+    return ParseResult(networks, skipped_lines, normalized_lines)
 
 
 def summarize_networks(
     networks: list[ipaddress.IPv4Network],
 ) -> list[ipaddress.IPv4Network]:
-    if not networks:
-        return []
+    """Merge adjacent and overlapping networks.
 
-    networks = remove_subnets(networks)
+    The result covers exactly the same addresses as the input, never more,
+    and is sorted.
+    """
+    return list(ipaddress.collapse_addresses(networks))
 
-    networks_set: set[ipaddress.IPv4Network] = set(networks)
 
-    changed = True
-    while changed:
-        changed = False
-        networks.sort(key=lambda n: (n.network_address, n.prefixlen))
+def apply_minimum_mask(
+    networks: list[ipaddress.IPv4Network], min_mask: int
+) -> list[ipaddress.IPv4Network]:
+    """Widen every network longer than ``/min_mask`` to ``/min_mask``.
 
-        i = 0
-        new_networks: list[ipaddress.IPv4Network] = []
+    Unlike summarization, this adds addresses that were not in the input.
+    Duplicates are removed and the result is sorted.
+    """
+    if not 0 <= min_mask <= 32:
+        raise ValueError(f"min_mask must be between 0 and 32, got {min_mask}")
 
-        while i < len(networks):
-            if i + 1 < len(networks):
-                merged = can_merge(networks[i], networks[i + 1], networks_set)
-                if merged is not None:
-                    new_networks.append(merged)
-                    networks_set.discard(networks[i])
-                    networks_set.discard(networks[i + 1])
-                    networks_set.add(merged)
-                    i += 2
-                    changed = True
-                    continue
-
-            new_networks.append(networks[i])
-            i += 1
-
-        networks = new_networks
-
-    networks.sort(key=lambda n: (n.network_address, n.prefixlen))
-    return networks
+    widened = {
+        net.supernet(new_prefix=min_mask) if net.prefixlen > min_mask else net
+        for net in networks
+    }
+    return sorted(widened)
 
 
 def networks_to_strings(networks: list[ipaddress.IPv4Network]) -> list[str]:
+    """Format networks in sorted order, writing /32 networks as bare IPs."""
     return [
-        str(n) for n in sorted(networks, key=lambda n: (n.network_address, n.prefixlen))
+        str(net.network_address) if net.prefixlen == 32 else str(net)
+        for net in sorted(networks)
     ]
